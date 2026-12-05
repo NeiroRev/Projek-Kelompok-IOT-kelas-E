@@ -1,4 +1,6 @@
+import csv
 import os
+import statistics
 import cv2
 import serial
 import time
@@ -27,7 +29,13 @@ landmarker = buat_landmarker(MODEL)
 # Threshold Laporan (ambang EAR kini dari kalibrasi otomatis, bawaan 0,25)
 DURASI_BAHAYA = 2.0  # (Detik) Mata tertutup lebih dari 2 detik = Alarm
 DURASI_AWAL = 1.0    # (Detik) Mata tertutup > 1 detik = Peringatan Kuning
+DURASI_WAJAH_HILANG = 3.0  # (Detik) Wajah tidak terdeteksi >= N detik = Alarm (nilai awal, perlu disetel)
+LOG_UJI = 'log_uji.csv'    # Log per frame untuk evaluasi akurasi (None = nonaktif)
 waktu_mulai_tutup = None
+waktu_mulai_hilang = None
+waktu_infer_ms = []        # Waktu inferensi MediaPipe per frame (ms)
+waktu_frame = []           # Waktu setiap frame diproses (untuk FPS efektif)
+sinyal_frame = ''          # Karakter kritis yang dikirim pada frame ini (untuk log)
 
 # --- FITUR SMART ---
 kalibrator = Kalibrator()          # ambang EAR pribadi
@@ -42,8 +50,19 @@ WARNA_LEVEL = {'SEGAR': (0, 255, 0), 'WASPADA': (0, 255, 255), 'LELAH': (0, 140,
 
 
 def kirim_kritis(karakter, t):
+    global sinyal_frame
+    sinyal_frame = karakter
     if esp and pengirim.perlu_kirim(karakter, t):
         esp.write(karakter.encode())
+
+
+def ringkas(nama, data):
+    if len(data) < 2:
+        return
+    data = sorted(data)
+    p95 = data[int(0.95 * (len(data) - 1))]
+    print(f"{nama}: rata-rata {statistics.mean(data):.1f}, median {statistics.median(data):.1f}, "
+          f"p95 {p95:.1f} (n={len(data)})")
 
 
 cap = cv2.VideoCapture(0)
@@ -52,18 +71,31 @@ if not cap.isOpened():
     raise SystemExit(1)
 kalibrator.mulai(time.monotonic())
 
+berkas_log = open(LOG_UJI, 'w', newline='') if LOG_UJI else None
+log = csv.writer(berkas_log) if berkas_log else None
+if log:
+    log.writerow(['t', 'ear', 'ambang', 'wajah', 'sinyal'])
+
 while cap.isOpened():
     ret, frame = cap.read()
-    if not ret: break
+    if not ret:
+        kirim_kritis('1', time.monotonic())  # Kamera gagal: tidak bisa memantau, beri alarm (fail-safe)
+        print("[ERROR] Frame kamera tidak terbaca. Alarm dinyalakan.")
+        break
 
     t = time.monotonic()
+    sinyal_frame = ''
     h, w, _ = frame.shape
+    t_infer = time.perf_counter()
     wajah = deteksi(landmarker, frame, int(t * 1000))
+    waktu_infer_ms.append((time.perf_counter() - t_infer) * 1000)
+    waktu_frame.append(t)
     ambang = kalibrator.ambang  # selama kalibrasi ulang, ambang lama tetap dipakai
     rata_ear = None
 
     # 1. Jalur kritis: keputusan bahaya per frame (tidak berubah, hanya ambangnya pribadi)
     if wajah:
+        waktu_mulai_hilang = None
         ear_kiri = hitung_ear(MATA_KIRI, wajah, w, h)
         ear_kanan = hitung_ear(MATA_KANAN, wajah, w, h)
         rata_ear = (ear_kiri + ear_kanan) / 2.0
@@ -88,9 +120,25 @@ while cap.isOpened():
 
         cv2.putText(frame, f"Nilai EAR: {rata_ear:.2f}", (20, 80), FONT, 0.6, (255, 255, 255), 1)
     else:
-        # Wajah hilang (menunduk/keluar frame): reset timer agar durasi tidak "melompat" saat wajah kembali
+        # Wajah hilang (menunduk/keluar frame). Kepala jatuh saat microsleep sering membuat wajah
+        # tak terdeteksi, jadi kondisi ini TIDAK boleh diam: >= 1 detik peringatan, >= N detik alarm.
         waktu_mulai_tutup = None
-        cv2.putText(frame, "WAJAH TIDAK TERDETEKSI", (20, 40), FONT, 0.8, (0, 165, 255), 2)
+        if waktu_mulai_hilang is None:
+            waktu_mulai_hilang = t
+        hilang = t - waktu_mulai_hilang
+
+        if hilang >= DURASI_WAJAH_HILANG:
+            cv2.putText(frame, "ALARM: WAJAH TIDAK TERDETEKSI", (20, 40), FONT, 0.8, (0, 0, 255), 2)
+            kirim_kritis('1', t)  # Trigger alarm
+        elif hilang >= DURASI_AWAL:
+            cv2.putText(frame, "WAJAH TIDAK TERDETEKSI", (20, 40), FONT, 0.8, (0, 165, 255), 2)
+            kirim_kritis('W', t)  # LED kuning
+        else:
+            cv2.putText(frame, "WAJAH TIDAK TERDETEKSI", (20, 40), FONT, 0.8, (0, 165, 255), 2)
+
+    if log:
+        log.writerow([f"{t:.3f}", '' if rata_ear is None else f"{rata_ear:.4f}", f"{ambang:.4f}",
+                      int(bool(wajah)), sinyal_frame])
 
     # 2. Fitur smart (jalur non-kritis, setelah karakter kritis frame ini terkirim)
     kalibrator.tambah(t, rata_ear)
@@ -127,4 +175,13 @@ while cap.isOpened():
 
 cap.release()
 cv2.destroyAllWindows()
-if esp: esp.close()
+if esp:
+    esp.write(b'0')  # bersihkan LED kuning bila program ditutup
+    esp.close()
+if berkas_log:
+    berkas_log.close()
+
+# Ringkasan kinerja untuk Tabel 13 (diukur di laptop yang dipakai)
+ringkas("Inferensi MediaPipe (ms/frame)", waktu_infer_ms)
+if len(waktu_frame) > 1:
+    print(f"FPS efektif (inferensi + tampilan): {(len(waktu_frame) - 1) / (waktu_frame[-1] - waktu_frame[0]):.1f}")
