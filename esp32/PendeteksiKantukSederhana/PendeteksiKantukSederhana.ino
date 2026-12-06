@@ -3,6 +3,7 @@
 #include <Adafruit_SSD1306.h>
 #include <WiFi.h>
 #include <PubSubClient.h>
+#include "secrets.h"   // salin dari secrets.example.h, tidak ikut di-commit
 
 // --- PEMETAAN PIN SESUAI RANGKAIAN ---
 #define SDA_PIN    21
@@ -24,11 +25,11 @@
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, -1);
 
 // --- KONFIGURASI WIFI & THINGSBOARD CLOUD ---
-const char* ssid        = "iot";
-const char* password    = "akuganteng";
+const char* ssid        = WIFI_SSID;
+const char* password    = WIFI_PASS;
 const char* mqtt_server = "thingsboard.cloud";
 const char* mqtt_topic  = "v1/devices/me/telemetry";
-const char* tb_token    = "GpBzDTPVZyoCU7rd7c0l";
+const char* tb_token    = TB_TOKEN;
 
 WiFiClient espClient;
 PubSubClient client(espClient);

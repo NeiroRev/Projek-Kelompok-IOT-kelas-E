@@ -135,6 +135,7 @@ while cap.isOpened():
             kirim_kritis('W', t)  # LED kuning
         else:
             cv2.putText(frame, "WAJAH TIDAK TERDETEKSI", (20, 40), FONT, 0.8, (0, 165, 255), 2)
+            kirim_kritis('0', t)  # hilang < 1 detik: lepas 'W' sebelumnya agar LED kuning tidak tersangkut
 
     if log:
         log.writerow([f"{t:.3f}", '' if rata_ear is None else f"{rata_ear:.4f}", f"{ambang:.4f}",
