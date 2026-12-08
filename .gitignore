@@ -3,4 +3,4 @@ venv/
 .env
 *.pyc
 secrets.h
-log_uji.csv
+log_uji*.csv

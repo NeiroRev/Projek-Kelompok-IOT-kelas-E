@@ -4,6 +4,7 @@ import statistics
 import cv2
 import serial
 import time
+from datetime import datetime
 
 from deteksi_wajah import MATA_KANAN, MATA_KIRI, buat_landmarker, deteksi, hitung_ear
 from kelelahan import Kalibrator, PenilaiKelelahan, level_dari_skor, saran
@@ -30,7 +31,7 @@ landmarker = buat_landmarker(MODEL)
 DURASI_BAHAYA = 2.0  # (Detik) Mata tertutup lebih dari 2 detik = Alarm
 DURASI_AWAL = 1.0    # (Detik) Mata tertutup > 1 detik = Peringatan Kuning
 DURASI_WAJAH_HILANG = 3.0  # (Detik) Wajah tidak terdeteksi >= N detik = Alarm (nilai awal, perlu disetel)
-LOG_UJI = 'log_uji.csv'    # Log per frame untuk evaluasi akurasi (None = nonaktif)
+LOG_UJI = datetime.now().strftime('log_uji_%Y%m%d_%H%M%S.csv')  # Log unik per sesi (None = nonaktif)
 waktu_mulai_tutup = None
 waktu_mulai_hilang = None
 waktu_infer_ms = []        # Waktu inferensi MediaPipe per frame (ms)
@@ -108,15 +109,15 @@ while cap.isOpened():
 
                 if durasi >= DURASI_BAHAYA:
                     cv2.putText(frame, "STATUS: BAHAYA MICRO-SLEEP", (20, 40), FONT, 0.8, (0, 0, 255), 2)
-                    kirim_kritis('1', t) # Trigger alarm
+                    kirim_kritis('1', t)  # Trigger alarm
 
                 elif durasi >= DURASI_AWAL:
                     cv2.putText(frame, "STATUS: Peringatan Dini", (20, 40), FONT, 0.8, (0, 255, 255), 2)
-                    kirim_kritis('W', t) # Trigger LED Kuning
+                    kirim_kritis('W', t)  # Trigger LED Kuning
         else:
             waktu_mulai_tutup = None
             cv2.putText(frame, "STATUS: FOKUS", (20, 40), FONT, 0.8, (0, 255, 0), 2)
-            kirim_kritis('0', t) # Reset sinyal peringatan
+            kirim_kritis('0', t)  # Reset sinyal peringatan
 
         cv2.putText(frame, f"Nilai EAR: {rata_ear:.2f}", (20, 80), FONT, 0.6, (255, 255, 255), 1)
     else:
@@ -135,6 +136,7 @@ while cap.isOpened():
             kirim_kritis('W', t)  # LED kuning
         else:
             cv2.putText(frame, "WAJAH TIDAK TERDETEKSI", (20, 40), FONT, 0.8, (0, 165, 255), 2)
+            kirim_kritis('0', t)  # hilang < 1 detik: lepas 'W' sebelumnya agar LED kuning tidak tersangkut
 
     if log:
         log.writerow([f"{t:.3f}", '' if rata_ear is None else f"{rata_ear:.4f}", f"{ambang:.4f}",
